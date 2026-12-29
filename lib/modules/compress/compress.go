@@ -3,8 +3,6 @@ package compress
 import (
 	"archive/tar"
 	"archive/zip"
-	"bytes"
-	"compress/gzip"
 	"fmt"
 	"io"
 	"io/fs"
@@ -99,29 +97,19 @@ func (s *CompressModule) RunModule(modLogger *log.Logger, target types.Target) b
 func (s *CompressModule) compressTarget(ml *log.Logger, entry fs.DirEntry, objDir, oDir string) error {
 	name := archiveName(entry)
 	ml.Logf(log.Info, "Compressing %s", name)
-	compressed := bytes.NewBuffer(nil)
 	iPath := filepath.Join(objDir, entry.Name())
-
-	var err error
-
-	switch s.config.Sformat {
-	case cfTarGz:
-		err = tarGzCompress(iPath, compressed)
-	case cfZip:
-		err = zipCompress(iPath, compressed)
-	}
-
-	if err != nil {
-		return err
-	}
-
 	oPath := filepath.Join(oDir, name+"."+string(s.config.Sformat))
 	f, err := os.Create(oPath)
 	if err != nil {
 		return err
 	}
 
-	_, err = io.Copy(f, compressed)
+	switch s.config.Sformat {
+	case cfTarGz:
+		err = tarGzCompress(iPath, f)
+	case cfZip:
+		err = zipCompress(iPath, f)
+	}
 	if err != nil {
 		f.Close()
 		return err
@@ -185,7 +173,7 @@ func copyInto(w io.Writer, file string) error {
 }
 
 func tarGzCompress(src string, buf io.Writer) error {
-	zr := gzip.NewWriter(buf)
+	zr := newGzipWriter(buf)
 	tw := tar.NewWriter(zr)
 
 	err := walkArchive(src, func(file, name string, fi fs.FileInfo) error {
@@ -203,14 +191,13 @@ func tarGzCompress(src string, buf io.Writer) error {
 		}
 		return copyInto(tw, file)
 	})
-	if err != nil {
-		return err
+	if err == nil {
+		err = tw.Close()
 	}
-
-	if err := tw.Close(); err != nil {
-		return err
+	if zErr := zr.Close(); err == nil {
+		err = zErr
 	}
-	return zr.Close()
+	return err
 }
 
 func zipCompress(src string, buf io.Writer) error {
