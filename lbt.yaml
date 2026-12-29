@@ -18,6 +18,10 @@ modules:
       module: gobuild
       outDir: out
 
+includeDirs:
+  - cmd
+  - lib
+
 version:
   type: buildstr
   path: cmd/lbt/version
