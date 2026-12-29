@@ -6,13 +6,24 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 )
 
 type OS string
 type Arch string
 
-var timestamp = fmt.Sprint(time.Now().Unix())
+// tempRoot is the folder that holds everything the current build works on.
+var tempRoot string
+
+// CreateTempDir makes a new temp folder for the build, which TempDir then uses.
+func CreateTempDir() error {
+	d, err := os.MkdirTemp("", "lbt-")
+	if err != nil {
+		return err
+	}
+	// some modules run commands from other directories
+	tempRoot, err = filepath.Abs(d)
+	return err
+}
 
 const (
 	Windows OS = "windows"
@@ -99,13 +110,13 @@ func (t Target) CleanName(n string, addExe bool) string {
 	return n
 }
 
+// TempDir is the target's part of the folder made by CreateTempDir.
 func (t Target) TempDir() string {
-	tmpDir := os.TempDir()
 	tS := t.String()
 	if t.Arch == "" && t.OS == "" {
 		tS = ""
 	}
-	return filepath.Join(tmpDir, "lbt", timestamp, tS)
+	return filepath.Join(tempRoot, tS)
 }
 
 func (t Target) CmpRuntimeOS() bool {
@@ -113,7 +124,15 @@ func (t Target) CmpRuntimeOS() bool {
 }
 
 func (t Target) CmpRuntimeArch() bool {
-	return string(t.Arch) == runtime.GOARCH
+	return t.GoArch() == runtime.GOARCH
+}
+
+// GoArch is the name go uses for the target's arch.
+func (t Target) GoArch() string {
+	if t.Arch == i386 {
+		return "386"
+	}
+	return string(t.Arch)
 }
 
 func ParseTarget(s string) (Target, error) {

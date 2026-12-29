@@ -1,22 +1,22 @@
 package version
 
 import (
-	"bytes"
 	"fmt"
-	"io"
-	"math/rand"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lspaccatrosi16/lbt/lib/log"
 	"github.com/lspaccatrosi16/lbt/lib/types"
 )
 
 type VersionModule struct {
-	bc     *types.BuildConfig
-	config *ModuleConfig
-	prev   string
+	bc      *types.BuildConfig
+	config  *ModuleConfig
+	prev    []byte
+	existed bool
+	written bool
 }
 
 type VersionType int
@@ -74,63 +74,59 @@ func (v *VersionModule) RunModule(modLogger *log.Logger, _ types.Target) bool {
 	}
 
 	ml := modLogger.ChildLogger("version")
-	var newVersion string
+	path := v.bc.RelCfgPath(v.bc.Version.Path)
 
-	f, err := os.Create(v.bc.RelCfgPath(v.bc.Version.Path))
-	if err == nil {
-		by, err := io.ReadAll(f)
-		if err != nil {
-			ml.Logln(log.Error, err.Error())
-			return false
-		}
-		v.prev = string(by)
-		f.Close()
+	prev, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		ml.Logln(log.Error, err.Error())
+		return false
 	}
+	v.existed = err == nil
+	v.prev = prev
 
-	switch v.config.VerType {
-	case VersionBuildStr:
-		newVersion = strconv.FormatInt(rand.Int63(), 36)
-	case VersionBuildInt:
-		f, err := os.Open(v.bc.Version.Path)
-		if err != nil {
-			ml.Logln(log.Error, err.Error())
-			return false
-		}
-		buf := bytes.NewBuffer(nil)
-		io.Copy(buf, f)
-		f.Close()
-		curVer, err := strconv.Atoi(strings.Trim(buf.String(), " \r\n\t"))
-		if err != nil {
-			ml.Logln(log.Error, err.Error())
-			return false
-		}
-		newVersion = strconv.Itoa(curVer + 1)
-	case VersionSemVer:
-		f, err := os.Open(v.bc.Version.Path)
-		if err != nil {
-			ml.Logln(log.Error, err.Error())
-			return false
-		}
-		buf := bytes.NewBuffer(nil)
-		io.Copy(buf, f)
-		f.Close()
-		curVer := buf.String()
-		verParts := []int{0, 0, 0, 0}
-		fmt.Sscanf(curVer, "%d.%d.%d.%d", &verParts[0], &verParts[1], &verParts[2], &verParts[3])
-		verParts[3]++
-		newVersion = fmt.Sprintf("%d.%d.%d.%d", verParts[0], verParts[1], verParts[2], verParts[3])
-	}
-
-	ml.Logf(log.Info, "new version: %s", newVersion)
-
-	f, err = os.Create(v.bc.RelCfgPath(v.bc.Version.Path))
+	newVersion, err := nextVersion(v.config.VerType, strings.TrimSpace(string(prev)))
 	if err != nil {
 		ml.Logln(log.Error, err.Error())
 		return false
 	}
-	f.WriteString(newVersion)
-	f.Close()
+
+	ml.Logf(log.Info, "new version: %s", newVersion)
+
+	v.written = true
+	err = os.WriteFile(path, []byte(newVersion), 0644)
+	if err != nil {
+		ml.Logln(log.Error, err.Error())
+		return false
+	}
 	return true
+}
+
+// nextVersion works out the version that follows cur. An empty cur starts from
+// zero.
+func nextVersion(vt VersionType, cur string) (string, error) {
+	switch vt {
+	case VersionBuildStr:
+		// unix for now
+		return strconv.FormatInt(time.Now().UnixNano(), 36), nil
+	case VersionBuildInt:
+		if cur == "" {
+			return "1", nil
+		}
+		n, err := strconv.Atoi(cur)
+		if err != nil {
+			return "", fmt.Errorf("version file does not contain an integer: %w", err)
+		}
+		return strconv.Itoa(n + 1), nil
+	case VersionSemVer:
+		var p [4]int
+		n, _ := fmt.Sscanf(cur, "%d.%d.%d.%d", &p[0], &p[1], &p[2], &p[3])
+		if n == 0 && cur != "" {
+			return "", fmt.Errorf("version file does not contain a version like 1.2.3.4: %q", cur)
+		}
+		return fmt.Sprintf("%d.%d.%d.%d", p[0], p[1], p[2], p[3]+1), nil
+	default:
+		return "", fmt.Errorf("unknown version type: %d", vt)
+	}
 }
 
 func (v *VersionModule) Name() string {
@@ -142,15 +138,14 @@ func (v *VersionModule) Requires() []string {
 }
 
 func (v *VersionModule) OnFail() error {
-	if v.prev != "" {
-		f, err := os.Create(v.bc.RelCfgPath(v.bc.Version.Path))
-		if err != nil {
-			return err
-		}
-		f.WriteString(v.prev)
-		f.Close()
+	if !v.written {
+		return nil
 	}
-	return nil
+	path := v.bc.RelCfgPath(v.bc.Version.Path)
+	if !v.existed {
+		return os.Remove(path)
+	}
+	return os.WriteFile(path, v.prev, 0644)
 }
 
 func (v *VersionModule) TargetAgnostic() bool {

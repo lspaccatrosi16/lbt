@@ -91,13 +91,21 @@ func (b *CbuildModule) RunModule(modLogger *log.Logger, target types.Target) boo
 	var cmds = Commands{}
 
 	buildDir := filepath.Join(target.TempDir(), "cbuild")
-	if ok := util.RunCmd(exec.Command("mkdir", "-p", buildDir), stdout, stderr, ml, ""); !ok {
+	// kept apart from buildDir so that it only holds the finished product
+	objDir := filepath.Join(target.TempDir(), "cbuild_obj")
+	if err := os.MkdirAll(buildDir, 0755); err != nil {
+		ml.Logln(log.Error, err.Error())
 		return false
 	}
 
-	srcFiles, err := util.ScanDir(b.bc.RelCfgPath(b.config.SrcDir), ".c")
+	srcDir := b.bc.RelCfgPath(b.config.SrcDir)
+	srcFiles, err := util.ScanDir(srcDir, ".c")
 	if err != nil {
 		ml.Logln(log.Error, err.Error())
+		return false
+	}
+	if len(srcFiles) == 0 {
+		ml.Logf(log.Error, "no .c files found in %s", srcDir)
 		return false
 	}
 
@@ -109,78 +117,70 @@ func (b *CbuildModule) RunModule(modLogger *log.Logger, target types.Target) boo
 	}
 
 	var libStrs []string
+	for _, l := range b.config.LibDirs {
+		if !filepath.IsAbs(l) {
+			l = b.bc.RelCfgPath(l)
+		}
+		libStrs = append(libStrs, "-L", l)
+	}
 	for _, l := range b.config.Libs {
 		libStrs = append(libStrs, "-l"+l)
 	}
 
-	var libDirs []string
-	for _, l := range b.config.LibDirs {
-		libDirs = append(libDirs, "-L", l)
-	}
-
-	for _, f := range srcFiles {
-		args := []string{"-o", filepath.Join(buildDir, repCO(f))}
-		args = append(args, incStrs...)
-		args = append(args, libStrs...)
-		args = append(args, libDirs...)
-		args = append(args, b.config.Flags...)
-		args = append(args, "-c", filepath.Join(b.bc.RelCfgPath(b.config.SrcDir), f))
-
-		if ok := util.RunCmd(exec.Command(b.config.Compiler, args...), stdout, stderr, ml, b.bc.RelCfgPath()); !ok {
-			return false
-		}
-
-		absF, _ := filepath.Abs(f)
-		absO, _ := filepath.Abs(filepath.Join(buildDir, repCO(f)))
-
-		exe, _ := exec.LookPath(b.config.Compiler)
-		cmds = append(cmds, Command{
-			Arguments: append([]string{exe}, args...),
-			Directory: b.bc.RelCfgPath(),
-			File:      absF,
-			Output:    absO,
-		})
-	}
-
-	objFiles, err := util.ScanDir(buildDir, ".o")
-
+	exe, err := exec.LookPath(b.config.Compiler)
 	if err != nil {
 		ml.Logln(log.Error, err.Error())
 		return false
 	}
 
-	if b.config.Main != "" {
-		args := []string{"-o", filepath.Join(buildDir, b.config.Name)}
-		args = append(args, incStrs...)
-		args = append(args, libStrs...)
-		args = append(args, libDirs...)
-		args = append(args, b.config.Flags...)
-		args = append(args, objFiles...)
-
-		if ok := util.RunCmd(exec.Command(b.config.Compiler, args...), stdout, stderr, ml, buildDir); !ok {
+	var objFiles []string
+	for _, f := range srcFiles {
+		srcFile := filepath.Join(srcDir, f)
+		objFile := filepath.Join(objDir, repCO(f))
+		if err := os.MkdirAll(filepath.Dir(objFile), 0755); err != nil {
+			ml.Logln(log.Error, err.Error())
 			return false
 		}
-	} else if b.config.LibraryMode == "static" {
+
+		args := []string{"-o", objFile}
+		args = append(args, incStrs...)
+		args = append(args, b.config.Flags...)
+		args = append(args, "-c", srcFile)
+
+		if ok := util.RunCmd(exec.Command(b.config.Compiler, args...), stdout, stderr, ml, b.bc.RelCfgPath()); !ok {
+			return false
+		}
+
+		objFiles = append(objFiles, objFile)
+		cmds = append(cmds, Command{
+			Arguments: append([]string{exe}, args...),
+			Directory: b.bc.RelCfgPath(),
+			File:      srcFile,
+			Output:    objFile,
+		})
+	}
+
+	if b.config.LibraryMode == "static" {
 		args := []string{"rcs", filepath.Join(buildDir, b.config.Name) + ".a"}
 		args = append(args, objFiles...)
 
 		if ok := util.RunCmd(exec.Command("ar", args...), stdout, stderr, ml, buildDir); !ok {
 			return false
 		}
-	} else if b.config.LibraryMode == "shared" {
-		args := []string{"-o", filepath.Join(buildDir, b.config.Name) + ".so", "-shared"}
+	} else {
+		args := []string{"-o", filepath.Join(buildDir, b.config.Name)}
+		if b.config.LibraryMode == "shared" {
+			args = []string{"-o", filepath.Join(buildDir, b.config.Name) + ".so", "-shared"}
+		}
 		args = append(args, incStrs...)
-		args = append(args, libStrs...)
-		args = append(args, libDirs...)
 		args = append(args, b.config.Flags...)
 		args = append(args, objFiles...)
+		// static libraries only resolve symbols for the objects before them
+		args = append(args, libStrs...)
+
 		if ok := util.RunCmd(exec.Command(b.config.Compiler, args...), stdout, stderr, ml, buildDir); !ok {
 			return false
 		}
-	}
-
-	if ok := util.RunCmd(exec.Command("rm", objFiles...), stdout, stderr, ml, buildDir); !ok {
-		return false
 	}
 
 	if b.config.GenCC {

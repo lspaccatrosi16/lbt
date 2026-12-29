@@ -20,7 +20,8 @@ lbt -c <your config path>.yaml
 
 ## Base Config
 
-A `lbt.yaml` defines the build process.
+A `lbt.yaml` defines the build process. Keys that are not listed here are rejected.
+
 | Name | Type | Description |
 | ---- | ---- | ----------- |
 | `name` | string | The name of the program. |
@@ -43,8 +44,8 @@ The build module of `lbt` for golang. Configure commands (e.g. each main.go that
 | ---- | ---- | ----------- |
 | `commands` | []{`name`: string, `path`: string} | A list of commands, which are objects that contain a `name` and a `path`, which points to the `main.go` file. |
 | `ldflags` | string | Any flags that should be passed to the `go build` command in the `-ldflags` argument. |
-| `cgOff` | boolean | Disables CGO for the build (useful if you want to make sure your program is statically linked). |
-| `root` | string | The root directory that the go build commands will be run from. |
+| `cgoOff` | boolean | Disables CGO for the build (useful if you want to make sure your program is statically linked). |
+| `root` | string | The directory that the go build commands will be run from, relative to the config file (which is also the default). |
 
 ### JavaBuild
 
@@ -74,7 +75,7 @@ The build module of `lbt` for C.
 | `librarymode` | `shared` \| `static` | The type of library to build. |
 | `cc` | boolean | Generate a `compile_commands.json` file (useful for clangd lsp). |
 | `libs` | []string | List of libraries to include and compile against. |
-| `libdirs` | []string | List of directories to search for 3rd party libraries. |
+| `libdirs` | []string | List of directories to search for 3rd party libraries, relative to the config file. |
 
 ### OdinBuild
 
@@ -119,6 +120,7 @@ Generates file structures based on a static template, inserting built assets int
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |
+| `module` | string | The module whose built executables are inserted into the structures. |
 | `structures` | structure | A list of `structure` objects. |
 
 #### Structure Config
@@ -145,7 +147,9 @@ Compresses built objects into archives.
 ### Version
 Updates a plaintext file with a version string, which can be included into the executable with a `//go:embed` tag. 
 
-#### Version Module Config
+Version is configured with a top level `version` field, not as an entry in `modules`.
+
+#### Version Config
 
 | Name | Type | Description |
 | ---- | ---- | ----------- |

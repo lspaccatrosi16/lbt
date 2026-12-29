@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/lspaccatrosi16/lbt/lib/log"
 	"github.com/lspaccatrosi16/lbt/lib/types"
@@ -34,8 +35,22 @@ func (b *JavabuildModule) Configure(config *types.BuildConfig) error {
 func (b *JavabuildModule) RunModule(modLogger *log.Logger, target types.Target) bool {
 	ml := modLogger.ChildLogger("javabuild")
 
+	od := filepath.Join(target.TempDir(), "javabuild")
+	odt := filepath.Join(od, "build")
+
 	if target.OS != types.JVM {
+		// nothing to build, but modules that use this one expect the directory
+		if err := os.MkdirAll(od, 0755); err != nil {
+			ml.Logln(log.Error, err.Error())
+			return false
+		}
 		return true
+	}
+
+	// older versions of javac do not create the output directory themselves
+	if err := os.MkdirAll(odt, 0755); err != nil {
+		ml.Logln(log.Error, err.Error())
+		return false
 	}
 
 	ml.Logln(log.Info, "Building Java Classes")
@@ -49,13 +64,11 @@ func (b *JavabuildModule) RunModule(modLogger *log.Logger, target types.Target) 
 
 	ml.Logln(log.Info, "Include files", files)
 
-	od := filepath.Join(target.TempDir(), "javabuild")
-	odt := filepath.Join(od, "build")
-
 	args := []string{"-d", odt}
 
-	for _, dep := range b.config.Dependencies {
-		args = append(args, "-cp", dep)
+	if len(b.config.Dependencies) > 0 {
+		// javac only uses the last -cp it is given
+		args = append(args, "-cp", strings.Join(b.config.Dependencies, string(os.PathListSeparator)))
 	}
 
 	args = append(args, files...)

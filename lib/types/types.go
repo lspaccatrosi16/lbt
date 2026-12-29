@@ -1,8 +1,13 @@
 package types
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/lspaccatrosi16/lbt/lib/log"
 	"gopkg.in/yaml.v3"
@@ -28,13 +33,41 @@ type BuildConfig struct {
 	Modules     []ModuleConfig `yaml:"modules"`
 	IncludeDirs []string       `yaml:"includeDirs"`
 	Version     VerConfig      `yaml:"version"`
-	Produced    []string
+	Produced    []string       `yaml:"-"`
+	producedMu  sync.Mutex
 	loc         string
+}
+
+// AddProduced records an output path. Targets build in parallel, so it is safe
+// for concurrent use, and each path is only recorded once.
+func (b *BuildConfig) AddProduced(path string) {
+	b.producedMu.Lock()
+	defer b.producedMu.Unlock()
+	if !slices.Contains(b.Produced, path) {
+		b.Produced = append(b.Produced, path)
+	}
+}
+
+// FilterTargets keeps only the targets named in a comma separated list. An
+// empty filter keeps every target.
+func (b *BuildConfig) FilterTargets(filter string) {
+	if filter == "" {
+		return
+	}
+	names := strings.Split(filter, ",")
+	for i := range names {
+		names[i] = strings.TrimSpace(names[i])
+	}
+	b.Targets = slices.DeleteFunc(b.Targets, func(t Target) bool {
+		return !slices.Contains(names, t.String())
+	})
 }
 
 func (b *BuildConfig) RelCfgPath(paths ...string) string {
 	return filepath.Join(append([]string{b.loc}, paths...)...)
 }
+
+var lineNumber = regexp.MustCompile(`line \d+: `)
 
 func GetModConfig[T any](b *BuildConfig, name string) (*T, error) {
 	cfg, err := b.modConfig(name)
@@ -47,9 +80,11 @@ func GetModConfig[T any](b *BuildConfig, name string) (*T, error) {
 	}
 
 	var out T
-	err = yaml.Unmarshal(by, &out)
+	err = DecodeStrict(bytes.NewReader(by), &out)
 	if err != nil {
-		return nil, err
+		// the lines are those of the module's config alone, not of the file
+		msg := lineNumber.ReplaceAllString(err.Error(), "")
+		return nil, fmt.Errorf("module %s: %s", name, msg)
 	}
 	return &out, nil
 }
@@ -70,4 +105,6 @@ type Module interface {
 	Requires() []string
 	TargetAgnostic() bool
 	RunOnCached() bool
+	// OnFail is called after a failed build to undo any lasting changes
+	OnFail() error
 }

@@ -3,8 +3,8 @@ package create
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/lspaccatrosi16/go-cli-tools/input"
@@ -22,8 +22,8 @@ func Run() error {
 
 	opts := []input.SelectOption{
 		{
-			Name:  "Build",
-			Value: "build",
+			Name:  "Go Build",
+			Value: "gobuild",
 		},
 		{
 			Name:  "Compress",
@@ -65,6 +65,11 @@ selMod:
 			opts = append(opts[:idx], opts[idx+1:]...)
 		}
 	}
+
+	return os.WriteFile(oPath, renderConfig(name, selPackages), 0644)
+}
+
+func renderConfig(name string, selected []string) []byte {
 	yB := bytes.NewBuffer(nil)
 	fmt.Fprintf(yB, "name: %s\n", name)
 	fmt.Fprintln(yB, "targets:")
@@ -72,25 +77,28 @@ selMod:
 	fmt.Fprintln(yB, addIndent("- {os: linux, arch: amd64}", 2))
 	fmt.Fprintln(yB, addIndent("- {os: darwin, arch: amd64}", 2))
 
-	if len(selPackages) > 0 {
-		fmt.Fprintf(yB, "modules:\n")
-		for _, s := range selPackages {
-			mB := bytes.NewBuffer(nil)
-			fmt.Fprintf(mB, "- name: %s\n", s)
-			fmt.Fprintf(mB, "  config:\n")
-			fmt.Fprintln(mB, addIndent(templates[s], 4))
-			fmt.Fprintln(yB, addIndent(mB.String(), 2))
+	// version is a top level field rather than a module
+	if slices.Contains(selected, "version") {
+		fmt.Fprintln(yB, "version:")
+		fmt.Fprintln(yB, addIndent(templates["version"], 2))
+	}
+
+	prev := ""
+	for _, s := range pipeline {
+		if !slices.Contains(selected, s) {
+			continue
 		}
+		if prev == "" {
+			fmt.Fprintln(yB, "modules:")
+			prev = "gobuild"
+		}
+		fmt.Fprintf(yB, "  - name: %s\n", s)
+		fmt.Fprintln(yB, "    config:")
+		fmt.Fprintln(yB, addIndent(strings.ReplaceAll(templates[s], "$INPUT", prev), 6))
+		prev = s
 	}
 
-	f, err := os.Create(oPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	io.Copy(f, yB)
-
-	return nil
+	return yB.Bytes()
 }
 
 func addIndent(l string, n int) string {

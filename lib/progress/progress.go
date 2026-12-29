@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lspaccatrosi16/lbt/lib/log"
@@ -42,8 +43,8 @@ type jobstat struct {
 
 type Job struct {
 	name        string
-	completed   bool
-	failed      bool
+	completed   atomic.Bool
+	failed      atomic.Bool
 	jobs        []*Job
 	level       int
 	runner      func(*log.Logger, types.Target) bool
@@ -75,7 +76,7 @@ func (j *Job) Run() bool {
 			}
 			wg.Wait()
 			for _, cj := range j.jobs {
-				if !cj.completed {
+				if !cj.completed.Load() {
 					res = false
 				}
 			}
@@ -92,6 +93,9 @@ func (j *Job) Run() bool {
 		if j.configure != nil {
 			err := j.configure()
 			if err != nil {
+				if j.ml != nil {
+					j.ml.ChildLogger(j.name).Logln(log.Error, err.Error())
+				}
 				res = false
 				goto end
 			}
@@ -101,9 +105,9 @@ func (j *Job) Run() bool {
 
 end:
 	if res {
-		j.completed = true
+		j.completed.Store(true)
 	} else {
-		j.failed = true
+		j.failed.Store(true)
 	}
 
 	return res
@@ -115,10 +119,13 @@ func (j *Job) line() []*jobstat {
 		leader = "\u2514\u2500" + strings.Repeat("\u2500", (j.level-1)*2)
 	}
 
+	// read once: the job may finish while its line is being drawn
+	failed := j.failed.Load()
+
 	mj := jobstat{
 		line:    leader + j.name,
-		status:  j.completed,
-		failed:  j.failed,
+		status:  j.completed.Load(),
+		failed:  failed,
 		spinner: true,
 	}
 
@@ -126,7 +133,7 @@ func (j *Job) line() []*jobstat {
 
 	for _, js := range j.jobs {
 		for _, lin := range js.line() {
-			if j.failed && !lin.status && !lin.failed {
+			if failed && !lin.status && !lin.failed {
 				lin.skipped = true
 			}
 			stats = append(stats, lin)

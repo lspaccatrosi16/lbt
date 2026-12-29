@@ -75,13 +75,14 @@ func (b *GobuildModule) buildCommandTarget(ml *log.Logger, cmd Command, target t
 	eCmd.Env = os.Environ()
 
 	eCmd.Env = append(eCmd.Env, "GOOS="+string(target.OS))
-	eCmd.Env = append(eCmd.Env, "GOARCH="+string(target.Arch))
+	eCmd.Env = append(eCmd.Env, "GOARCH="+target.GoArch())
 	if b.config.DisableCgo {
 		eCmd.Env = append(eCmd.Env, "CGO_ENABLED=0")
 	}
 
-	if b.config.Root != "" {
-		eCmd.Dir = b.config.Root
+	eCmd.Dir = b.config.Root
+	if !filepath.IsAbs(eCmd.Dir) {
+		eCmd.Dir = b.bc.RelCfgPath(eCmd.Dir)
 	}
 
 	var out, stderr bytes.Buffer

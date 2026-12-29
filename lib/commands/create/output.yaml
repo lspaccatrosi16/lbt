@@ -1,2 +1,2 @@
-module: static
+module: $INPUT
 outDir: out

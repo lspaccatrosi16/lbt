@@ -8,7 +8,6 @@ import (
 
 	"github.com/lspaccatrosi16/go-cli-tools/args"
 	"github.com/lspaccatrosi16/lbt/lib/types"
-	"gopkg.in/yaml.v3"
 )
 
 func ParseConfig() (*types.BuildConfig, error) {
@@ -29,7 +28,7 @@ func ParseConfig() (*types.BuildConfig, error) {
 	}
 
 	config := types.NewBuildConfig(filepath.Dir(cfgAPath))
-	err = yaml.NewDecoder(f).Decode(config)
+	err = types.DecodeStrict(f, config)
 	if err != nil {
 		return nil, err
 	}

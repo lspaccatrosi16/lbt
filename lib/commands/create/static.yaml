@@ -1,6 +1,7 @@
+module: $INPUT
 structures:
   - name: foo
     path: static
     executables:
-      - command: bar
-        path: baz
+      - command: lbt
+        path: .

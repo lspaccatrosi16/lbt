@@ -2,16 +2,15 @@ name: lbt
 
 targets:
   - { os: linux, arch: amd64 }
-  - { os: darwin, arch: amd64 }
+  - { os: linux, arch: arm64}
+  - { os: darwin, arch: arm64}
   - { os: windows, arch: amd64 }
-  - { os: android, arch: arm64 }
 
 modules:
   - name: gobuild
     config:
       commands:
         - {path: cmd/lbt/main.go, name: lbt}
-      version: true
       ldflags: -s -w
       cgoOff: true
   - name: output
@@ -19,10 +18,6 @@ modules:
       module: gobuild
       outDir: out
 
-includeDirs:
-  - cmd
-  - lib
-
 version:
-  type: semver
+  type: buildstr
   path: cmd/lbt/version

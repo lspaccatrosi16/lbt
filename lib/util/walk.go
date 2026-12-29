@@ -10,8 +10,8 @@ import (
 func ScanDir(startDir, suffix string) ([]string, error) {
 	files := []string{}
 	err := filepath.WalkDir(startDir, func(path string, d fs.DirEntry, err error) error {
-		if d == nil {
-			panic("dir entry is nil. Path: " + path)
+		if err != nil {
+			return err
 		}
 		if d.IsDir() {
 			return nil

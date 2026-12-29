@@ -1,8 +1,6 @@
 package setup
 
 import (
-	"os"
-
 	"github.com/lspaccatrosi16/lbt/lib/log"
 	"github.com/lspaccatrosi16/lbt/lib/types"
 )
@@ -22,7 +20,7 @@ func (i *SetupModule) Configure(config *types.BuildConfig) error {
 
 func (i *SetupModule) RunModule(modLogger *log.Logger, _ types.Target) bool {
 	ml := modLogger.ChildLogger("setup")
-	err := os.MkdirAll(types.NoTarget.TempDir(), 0755)
+	err := types.CreateTempDir()
 	if err != nil {
 		ml.Logln(log.Error, err.Error())
 		return false

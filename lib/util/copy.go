@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 )
 
+// Copy copies a file or directory tree from src to dst, following symlinks.
 func Copy(dst string, src string) error {
 	s, err := os.Stat(src)
 	if err != nil {
@@ -13,10 +14,8 @@ func Copy(dst string, src string) error {
 	}
 	if s.IsDir() {
 		return cpy_dir(dst, src)
-	} else {
-		return cpy_file(dst, src)
-
 	}
+	return cpy_file(dst, src)
 }
 
 func cpy_dir(dst, src string) error {
@@ -25,17 +24,15 @@ func cpy_dir(dst, src string) error {
 		return err
 	}
 
+	err = os.MkdirAll(dst, 0755)
+	if err != nil {
+		return err
+	}
+
 	for _, d := range de {
-		srcPath := filepath.Join(src, d.Name())
-		dstPath := filepath.Join(dst, d.Name())
-		if d.IsDir() {
-			err = os.MkdirAll(dstPath, 0755)
-			if err != nil {
-				return err
-			}
-			cpy_dir(dstPath, srcPath)
-		} else {
-			cpy_file(dstPath, srcPath)
+		err = Copy(filepath.Join(dst, d.Name()), filepath.Join(src, d.Name()))
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -46,15 +43,18 @@ func cpy_file(dstPath, srcPath string) error {
 	if err != nil {
 		return err
 	}
+	defer srcF.Close()
 
 	dst, err := os.Create(dstPath)
 	if err != nil {
 		return err
 	}
 	dst.Chmod(0755)
-	io.Copy(dst, srcF)
-	srcF.Close()
-	dst.Close()
-	return nil
 
+	_, err = io.Copy(dst, srcF)
+	if err != nil {
+		dst.Close()
+		return err
+	}
+	return dst.Close()
 }

@@ -26,6 +26,12 @@ func Run() error {
 		BuildTime: time.Now().Unix(),
 	}
 
+	targFilter, err := args.GetFlagValue[string]("targFilter")
+	if err != nil {
+		return err
+	}
+	config.FilterTargets(targFilter)
+
 	modList := modules.Main
 	force, err := args.GetFlagValue[bool]("force")
 	if err != nil {
@@ -35,17 +41,29 @@ func Run() error {
 	var usesCache bool
 
 	if len(config.IncludeDirs) > 0 {
-		buildMeta.Hash, err = cache.HashDirectories(config, config.IncludeDirs)
-		if err != nil {
-			return err
-		}
-
 		prevMeta, err := cache.GetLatestBuildArtifact(config.Name)
 		if err != nil {
 			return err
 		}
 
 		oCfg, oErr := types.GetModConfig[output.ModuleConfig](config, "output")
+
+		// files written by a build must not make the next one look changed
+		generated := []string{config.RelCfgPath("compile_commands.json")}
+		if config.Version.Path != "" {
+			generated = append(generated, config.RelCfgPath(config.Version.Path))
+		}
+		if prevMeta != nil && oErr == nil {
+			for _, obj := range prevMeta.Objects {
+				generated = append(generated, config.RelCfgPath(oCfg.OutDir, obj))
+			}
+		}
+
+		buildMeta.Hash, err = cache.HashBuild(config, generated)
+		if err != nil {
+			return err
+		}
+
 		if prevMeta != nil && prevMeta.Hash == buildMeta.Hash && oErr == nil && !force {
 			modList = map[string]types.Module{
 				"getCached": &cached.GetCachedModule{Meta: prevMeta},

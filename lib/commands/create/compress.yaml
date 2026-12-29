@@ -1,2 +1,2 @@
-module: build
+module: $INPUT
 format: tar.gz

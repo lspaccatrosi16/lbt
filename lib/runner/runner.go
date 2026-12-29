@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/lspaccatrosi16/go-cli-tools/args"
 	"github.com/lspaccatrosi16/lbt/lib/log"
@@ -14,49 +13,42 @@ import (
 )
 
 func RunModules(config *types.BuildConfig, mainMods map[string]types.Module, cached bool) error {
-	ml := log.Default.ChildLogger("build")
+	// logs are held back until the progress display is done, as it would wipe them
+	hookLog := bytes.NewBuffer(nil)
+	ml := log.Default.ChildLogger("build").OverrideWriter(hookLog)
+	used := []types.Module{}
 
 	job := progress.NewJob("lbt")
 	preHooksJob := job.NewChild("pre-build")
 	for _, modName := range modules.PreOrder {
 		mod := modules.Pre[modName]
 		if !cached || mod.RunOnCached() {
+			used = append(used, mod)
 			preHooksJob.NewChild(mod.Name()).WithFunc(mod.RunModule).WithConfigure(WrapConfig(mod.Configure, config)).WithLog(ml)
 		}
 	}
 	tls := map[types.Target]*bytes.Buffer{}
 
 	if len(config.Modules) > 0 {
-		targFilter, err := args.GetFlagValue[string]("targFilter")
+		mainJob := job.NewChild("build").WithParallel()
+
+		order, err := orderModules(config, mainMods)
 		if err != nil {
 			return err
 		}
-
-		filters := strings.Split(targFilter, ",")
-		for i := range filters {
-			filters[i] = strings.TrimSpace(filters[i])
-		}
-		mainJob := job.NewChild("build").WithParallel()
-
-		order := []string{}
-		for _, m := range config.Modules {
-			order, err = orderModules(config, m.Name, order, mainMods)
-			if err != nil {
-				return err
-			}
+		for _, modName := range order {
+			used = append(used, mainMods[modName])
 		}
 
 		for _, targ := range config.Targets {
-			if targFilter == "" || slices.Contains(filters, targ.String()) {
-				buf := bytes.NewBuffer(nil)
-				tl := ml.ChildLogger(targ.String()).OverrideWriter(buf)
-				tls[targ] = buf
-				tg := mainJob.NewChild(targ.String()).WithLog(tl)
-				for _, modName := range order {
-					mod := mainMods[modName]
-					if !cached || mod.RunOnCached() {
-						tg.NewChild(modName).WithFunc(mod.RunModule).WithTarget(targ).WithLog(tl)
-					}
+			buf := bytes.NewBuffer(nil)
+			tl := ml.ChildLogger(targ.String()).OverrideWriter(buf)
+			tls[targ] = buf
+			tg := mainJob.NewChild(targ.String()).WithLog(tl)
+			for _, modName := range order {
+				mod := mainMods[modName]
+				if !cached || mod.RunOnCached() {
+					tg.NewChild(modName).WithFunc(mod.RunModule).WithTarget(targ).WithLog(tl)
 				}
 			}
 		}
@@ -66,10 +58,6 @@ func RunModules(config *types.BuildConfig, mainMods map[string]types.Module, cac
 	nc, err := args.GetFlagValue[bool]("nc")
 	if err != nil {
 		return err
-	}
-
-	if nc {
-		fmt.Println(types.NoTarget.TempDir())
 	}
 
 	for _, modName := range modules.PostOrder {
@@ -83,6 +71,15 @@ func RunModules(config *types.BuildConfig, mainMods map[string]types.Module, cac
 		NewProgress(job, cleanupJob)
 	res := progress.Render(fmt.Sprintf("build %s", config.Name))
 
+	if nc {
+		// only known once the setup module has run
+		fmt.Println(types.NoTarget.TempDir())
+	}
+
+	if hookLog.Len() > 0 {
+		fmt.Println(hookLog.String())
+	}
+
 	for t, b := range tls {
 		if b.String() == "" {
 			continue
@@ -92,46 +89,63 @@ func RunModules(config *types.BuildConfig, mainMods map[string]types.Module, cac
 	}
 
 	if !res {
+		for _, mod := range used {
+			if err := mod.OnFail(); err != nil {
+				log.Logf(log.Error, "%s could not undo its changes: %s", mod.Name(), err)
+			}
+		}
 		return fmt.Errorf("tasks encountered errors")
 	}
 
 	return nil
 }
 
-var modsSeen = map[string]bool{}
-
-func orderModules(config *types.BuildConfig, modName string, order []string, mainMods map[string]types.Module) ([]string, error) {
-	if ok := modsSeen[modName]; ok {
-		return nil, fmt.Errorf("requirement cycle detected around module %s", modName)
+// orderModules configures every module and returns their names ordered so that
+// each one comes after the modules it requires.
+func orderModules(config *types.BuildConfig, mainMods map[string]types.Module) ([]string, error) {
+	listed := map[string]bool{}
+	for _, m := range config.Modules {
+		if listed[m.Name] {
+			return nil, fmt.Errorf("module %s is listed more than once", m.Name)
+		}
+		listed[m.Name] = true
 	}
 
-	modsSeen[modName] = true
+	order := []string{}
+	visiting := map[string]bool{}
 
-	mod, ok := mainMods[modName]
-	if !ok {
-		return nil, fmt.Errorf("module %s was specified, but could not be found", modName)
-	}
+	var visit func(modName string) error
+	visit = func(modName string) error {
+		if slices.Contains(order, modName) {
+			return nil
+		}
+		if visiting[modName] {
+			return fmt.Errorf("requirement cycle detected around module %s", modName)
+		}
+		visiting[modName] = true
 
-	err := mod.Configure(config)
-	if err != nil {
-		return nil, err
-	}
+		mod, ok := mainMods[modName]
+		if !ok {
+			return fmt.Errorf("module %s was specified, but could not be found", modName)
+		}
 
-	requirements := mod.Requires()
-	if len(requirements) == 0 {
-		return append([]string{modName}, order...), nil
-	} else {
-		for _, req := range requirements {
-			inOrder := slices.Contains(order, req)
-			if !inOrder {
-				withReq, err := orderModules(config, req, order, mainMods)
-				if err != nil {
-					return nil, err
-				}
-				order = withReq
+		if err := mod.Configure(config); err != nil {
+			return err
+		}
+
+		for _, req := range mod.Requires() {
+			if err := visit(req); err != nil {
+				return err
 			}
 		}
 		order = append(order, modName)
+		return nil
+	}
+
+	for _, m := range config.Modules {
+		if err := visit(m.Name); err != nil {
+			return nil, err
+		}
 	}
 	return order, nil
 }
